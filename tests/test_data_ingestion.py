@@ -93,3 +93,16 @@ def test_compare_rejects_feature_with_insufficient_finite_values():
     current = pd.DataFrame({"x": [2.0, 3.0, 4.0]})
     with pytest.raises(ValueError, match="finite numeric values"):
         compare_numeric_features(reference, current)
+
+
+
+def test_compare_reports_missing_value_counts_and_finite_sample_sizes():
+    reference = pd.DataFrame({"x": [1.0, 2.0, float("nan"), 4.0]})
+    current = pd.DataFrame({"x": [1.5, float("nan"), 3.5, float("nan")]})
+
+    report = compare_numeric_features(reference, current)
+
+    assert report.loc[0, "Reference missing"] == 1
+    assert report.loc[0, "Current missing"] == 2
+    assert report.loc[0, "Reference finite n"] == 3
+    assert report.loc[0, "Current finite n"] == 2
