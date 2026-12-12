@@ -137,8 +137,8 @@ def compare_numeric_features(
 
     rows: list[dict[str, object]] = []
     for feature in selected:
-        ref_values = pd.to_numeric(reference[feature], errors="coerce").to_numpy(dtype=float)
-        cur_values = pd.to_numeric(current[feature], errors="coerce").to_numpy(dtype=float)
+        ref_values = pd.to_numeric(reference[feature], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+        cur_values = pd.to_numeric(current[feature], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
         ref_values = ref_values[np.isfinite(ref_values)]
         cur_values = cur_values[np.isfinite(cur_values)]
         if ref_values.size < 2 or cur_values.size < 2:
