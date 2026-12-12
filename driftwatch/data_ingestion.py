@@ -137,10 +137,12 @@ def compare_numeric_features(
 
     rows: list[dict[str, object]] = []
     for feature in selected:
-        ref_values = pd.to_numeric(reference[feature], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
-        cur_values = pd.to_numeric(current[feature], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
-        ref_values = ref_values[np.isfinite(ref_values)]
-        cur_values = cur_values[np.isfinite(cur_values)]
+        ref_raw = pd.to_numeric(reference[feature], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+        cur_raw = pd.to_numeric(current[feature], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+        reference_missing = int(reference[feature].isna().sum())
+        current_missing = int(current[feature].isna().sum())
+        ref_values = ref_raw[np.isfinite(ref_raw)]
+        cur_values = cur_raw[np.isfinite(cur_raw)]
         if ref_values.size < 2 or cur_values.size < 2:
             raise ValueError(
                 f"Feature '{feature}' needs at least two finite numeric values in each dataset."
@@ -156,6 +158,10 @@ def compare_numeric_features(
         )
         rows.append({
             "Feature": feature,
+            "Reference missing": reference_missing,
+            "Current missing": current_missing,
+            "Reference finite n": int(ref_values.size),
+            "Current finite n": int(cur_values.size),
             "PSI": psi,
             "KS statistic": ks_stat,
             "KS p-value": ks_p,
