@@ -51,7 +51,26 @@ st.markdown(
     [data-testid="stSidebar"] hr { border-color:#2b3952; }
     [data-testid="stSidebar"] label { color:#c7d2e3 !important; }
     [data-testid="stSidebar"] [data-testid="stRadio"] label {
-      padding:7px 10px; border-radius:8px; margin:2px 0; font-weight:550;
+      padding:7px 10px; border-radius:8px; margin:2px 0; font-weight:600;
+      color:#c7d2e3 !important; gap:9px;
+    }
+    [data-testid="stSidebar"] [data-testid="stRadio"] label > div:first-child {
+      transform:scale(.78);
+    }
+    [data-testid="stSidebar"] [data-testid="stRadio"] label:has(input:checked) p {
+      color:#fff !important; font-weight:750;
+    }
+    [data-testid="stSidebar"] [data-testid="stSelectbox"] div[data-baseweb="select"] > div,
+    [data-testid="stSidebar"] [data-testid="stNumberInput"] input {
+      background:#fff !important; color:#17243b !important;
+      border-color:#d7deea !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stSelectbox"] svg,
+    [data-testid="stSidebar"] [data-testid="stNumberInput"] button {
+      color:#334155 !important; fill:#334155 !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stSlider"] [data-testid="stMarkdownContainer"] p {
+      color:#c7d2e3 !important;
     }
     [data-testid="stSidebar"] [data-testid="stRadio"] label:has(input:checked) {
       background:#243b66; color:#fff !important;
@@ -125,7 +144,9 @@ st.markdown(
       border-radius:13px; background:linear-gradient(145deg,#6687ff,#315efb);
       color:#fff; font-size:22px; box-shadow:0 5px 14px rgba(49,94,251,.2);
     }
-    .dw-header-title { font-size:1.55rem; line-height:1.1; font-weight:850; color:var(--dw-ink); letter-spacing:-.045em; }
+    .dw-header-title { font-size:1.55rem; line-height:1.1; font-weight:850; color:#17243b !important; letter-spacing:-.045em; opacity:1 !important; text-shadow:none; }
+    .dw-header-brand, .dw-header-brand * { opacity:1 !important; }
+    .dw-header-sub { color:#718096 !important; opacity:1 !important; }
     .dw-header-sub { color:var(--dw-muted); margin:5px 0 0; font-size:.82rem; }
     .dw-header-status {
       display:inline-flex; align-items:center; gap:7px; padding:7px 11px;
@@ -137,6 +158,13 @@ st.markdown(
     .dw-muted { color:var(--dw-muted); }
     .dw-section-note { margin-top:-4px; margin-bottom:1.25rem; color:#78869b; font-size:.9rem; }
     .dw-panel-title { color:var(--dw-ink); font-size:1.02rem; font-weight:760; margin-bottom:.7rem; }
+    [data-testid="stFileUploader"] small { color:#718096 !important; }
+    [data-testid="stFileUploader"] button { color:#24324b !important; background:#fff !important; }
+    [data-testid="stButton"] button:disabled { opacity:.58; color:#fff !important; }
+    [data-testid="stNumberInput"] input { color:#17243b !important; }
+    [data-testid="stSelectbox"] div[data-baseweb="select"] { color:#17243b !important; }
+    [data-testid="stSelectbox"] div[data-baseweb="select"] * { color:inherit; }
+    .dw-page-intro { max-width:900px; }
     @media (max-width: 900px) {
       .block-container { padding:1rem 1rem 2rem; }
       .dw-header-status { display:none; }
