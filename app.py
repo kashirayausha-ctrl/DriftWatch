@@ -640,6 +640,52 @@ elif page == "Live monitoring":
             disabled=stream_file is None or not selected_stream_features,
         )
 
+    # Contextual workspace content prevents the page from becoming an empty
+    # configuration form before a stream has been processed.
+    if stream_preview is None:
+        st.markdown("### How live monitoring works")
+        step_a, step_b, step_c = st.columns(3)
+        with step_a:
+            with st.container(border=True):
+                st.markdown("**01 · Choose a stream**")
+                st.caption(
+                    "Upload a CSV containing time-ordered observations. "
+                    "Each row is replayed as an incoming sample."
+                )
+        with step_b:
+            with st.container(border=True):
+                st.markdown("**02 · Set the baseline**")
+                st.caption(
+                    "Choose reference and current window sizes, then select "
+                    "the numeric features that should be monitored."
+                )
+        with step_c:
+            with st.container(border=True):
+                st.markdown("**03 · Inspect drift signals**")
+                st.caption(
+                    "Review emitted events, detector results and the persisted "
+                    "history after processing the stream."
+                )
+    else:
+        st.markdown("### Stream dataset preview")
+        preview_left, preview_right = st.columns([1, 2])
+        with preview_left:
+            with st.container(border=True):
+                st.metric("Rows available", f"{len(stream_preview):,}")
+                st.metric("Columns", f"{len(stream_preview.columns):,}")
+                st.metric("Numeric features", f"{len(numeric_columns):,}")
+                st.caption(
+                    f"Selected for monitoring: {len(selected_stream_features):,}"
+                )
+        with preview_right:
+            with st.container(border=True):
+                st.markdown("**Sample records**")
+                st.dataframe(
+                    stream_preview.head(6),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
     if run_stream:
         try:
             # Re-read from the uploader so the CSV loader applies the same
