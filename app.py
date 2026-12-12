@@ -181,8 +181,10 @@ st.markdown(
 def _decision_counts(frame: pd.DataFrame) -> tuple[int, int]:
     if frame.empty or "Decision" not in frame:
         return 0, 0
-    flagged = frame["Decision"].astype(str).str.contains(
-        "Drift", case=False, na=False
+    decisions = frame["Decision"].astype(str).str.strip().str.casefold()
+    # "No drift" contains the word "drift" too, so explicitly exclude it.
+    flagged = decisions.str.contains("drift", na=False) & ~decisions.str.contains(
+        "no drift", na=False
     )
     return int(flagged.sum()), int(len(frame))
 
@@ -311,28 +313,46 @@ if page == "Overview":
     d.metric("Synthetic experiment", "Completed" if experiment_state else "Not run")
 
     st.markdown("### Operational status")
-    left, right = st.columns([1.25, 1])
+    left, right = st.columns([1.35, 1])
     with left:
         with st.container(border=True):
             st.markdown("**Recent drift events**")
             if recent_events:
-                st.dataframe(_event_frame(recent_events), use_container_width=True, hide_index=True)
+                st.dataframe(
+                    _event_frame(recent_events),
+                    use_container_width=True,
+                    hide_index=True,
+                )
             else:
-                st.info("No persisted drift events yet. Run live monitoring to populate event history.")
+                st.info(
+                    "No persisted events yet. Run a stream replay to start building "
+                    "your monitoring history."
+                )
     with right:
         with st.container(border=True):
-            st.markdown("**Monitoring capabilities**")
-            st.markdown(
-                "- CSV comparison: two-file and automatic split modes\n"
-                "- Statistical detectors: PSI, KS, Wasserstein and Jensen–Shannon\n"
-                "- Streaming: Page-Hinkley and optional ADWIN\n"
-                "- Persistent event history: SQLite\n"
-                "- Synthetic scenarios and model-performance comparison"
-            )
+            st.markdown("**Monitoring coverage**")
+            coverage_rows = [
+                ("Batch comparison", "Two CSVs or automatic split"),
+                ("Statistical checks", "PSI · KS · Wasserstein · Jensen–Shannon"),
+                ("Streaming detectors", "Page-Hinkley · optional ADWIN"),
+                ("Event persistence", "Local SQLite event store"),
+                ("Experiment lab", "Synthetic drift and model impact"),
+            ]
+            for label, detail in coverage_rows:
+                st.markdown(
+                    f"**{label}**  \n<span class='dw-muted'>{detail}</span>",
+                    unsafe_allow_html=True,
+                )
 
     if csv_state:
         st.markdown("### Latest uploaded-data analysis")
-        st.dataframe(csv_state["report"], use_container_width=True, hide_index=True)
+        latest_report = csv_state["report"]
+        latest_flagged, latest_total = _decision_counts(latest_report)
+        st.caption(
+            f"{latest_total:,} numeric features evaluated · "
+            f"{latest_flagged:,} flagged for drift"
+        )
+        st.dataframe(latest_report, use_container_width=True, hide_index=True)
     if experiment_state:
         result = experiment_state["results"]
         st.markdown("### Latest synthetic experiment")
@@ -457,42 +477,98 @@ elif page == "CSV monitoring":
         k3.metric("Features analyzed", f"{len(report):,}")
         k4.metric("Features flagged", f"{flagged:,}")
 
-        st.markdown("### Feature-level detector results")
-        st.dataframe(report, use_container_width=True, hide_index=True)
+        results_tab, distribution_tab, quality_tab = st.tabs(
+            ["Feature results", "Distribution explorer", "Data quality"]
+        )
 
-        st.markdown("### Distribution explorer")
-        selected_feature = st.selectbox(
-            "Feature", report["Feature"].tolist(), key="uploaded_feature"
-        )
-        distribution = pd.DataFrame(
-            {
-                "Value": pd.concat(
-                    [reference_frame[selected_feature], current_frame[selected_feature]],
-                    ignore_index=True,
-                ),
-                "Dataset": (
-                    ["Reference"] * len(reference_frame)
-                    + ["Current"] * len(current_frame)
-                ),
-            }
-        )
-        fig = px.histogram(
-            distribution,
-            x="Value",
-            color="Dataset",
-            barmode="overlay",
-            histnorm="probability density",
-            opacity=0.55,
-            color_discrete_map={"Reference": "#2563eb", "Current": "#f59e0b"},
-            title=f"Reference vs current · {selected_feature}",
-        )
-        st.plotly_chart(_plot_layout(fig), use_container_width=True)
-        st.download_button(
-            "Export drift report (CSV)",
-            data=report.to_csv(index=False).encode("utf-8"),
-            file_name="driftwatch_csv_drift_report.csv",
-            mime="text/csv",
-        )
+        with results_tab:
+            st.markdown("#### Feature-level detector results")
+            decision_options = ["All"] + sorted(
+                report["Decision"].dropna().astype(str).unique().tolist()
+            ) if "Decision" in report.columns else ["All"]
+            selected_decision = st.selectbox(
+                "Filter by decision", decision_options, key="csv_decision_filter"
+            )
+            visible_report = report
+            if selected_decision != "All" and "Decision" in report.columns:
+                visible_report = report[
+                    report["Decision"].astype(str) == selected_decision
+                ]
+            st.caption(
+                f"Showing {len(visible_report):,} of {len(report):,} analyzed features."
+            )
+            st.dataframe(
+                visible_report,
+                use_container_width=True,
+                hide_index=True,
+            )
+            st.download_button(
+                "Export drift report (CSV)",
+                data=report.to_csv(index=False).encode("utf-8"),
+                file_name="driftwatch_csv_drift_report.csv",
+                mime="text/csv",
+                key="export_csv_drift_report",
+            )
+
+        with distribution_tab:
+            st.markdown("#### Compare feature distributions")
+            selected_feature = st.selectbox(
+                "Feature to inspect",
+                report["Feature"].tolist(),
+                key="uploaded_feature",
+            )
+            distribution = pd.DataFrame(
+                {
+                    "Value": pd.concat(
+                        [
+                            reference_frame[selected_feature],
+                            current_frame[selected_feature],
+                        ],
+                        ignore_index=True,
+                    ),
+                    "Dataset": (
+                        ["Reference"] * len(reference_frame)
+                        + ["Current"] * len(current_frame)
+                    ),
+                }
+            )
+            fig = px.histogram(
+                distribution,
+                x="Value",
+                color="Dataset",
+                barmode="overlay",
+                histnorm="probability density",
+                opacity=0.55,
+                color_discrete_map={
+                    "Reference": "#315efb",
+                    "Current": "#f59e0b",
+                },
+                title=f"Reference vs current · {selected_feature}",
+            )
+            fig.update_layout(height=430)
+            st.plotly_chart(_plot_layout(fig), use_container_width=True)
+
+        with quality_tab:
+            st.markdown("#### Dataset quality checks")
+            quality_columns = [
+                column for column in [
+                    "Feature",
+                    "Reference missing",
+                    "Current missing",
+                    "Reference finite n",
+                    "Current finite n",
+                ] if column in report.columns
+            ]
+            if quality_columns:
+                st.dataframe(
+                    report[quality_columns],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+            st.caption(
+                "Missing and non-finite values are excluded from the numeric "
+                "drift calculations. Review row counts before interpreting alerts."
+            )
     else:
         st.info("Upload CSV dataset(s) to generate feature-level drift metrics.")
 
