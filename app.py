@@ -612,6 +612,8 @@ elif page == "Live monitoring":
         with stream_f:
             enable_adwin = st.checkbox("Enable ADWIN (if River installed)", value=False)
 
+        stream_preview = None
+        numeric_columns = []
         if stream_file is not None:
             try:
                 stream_preview = load_csv(stream_file)
