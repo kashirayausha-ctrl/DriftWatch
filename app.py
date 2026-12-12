@@ -144,9 +144,18 @@ st.markdown(
       border-radius:13px; background:linear-gradient(145deg,#6687ff,#315efb);
       color:#fff; font-size:22px; box-shadow:0 5px 14px rgba(49,94,251,.2);
     }
-    .dw-header-title { font-size:1.55rem; line-height:1.1; font-weight:850; color:#17243b !important; letter-spacing:-.045em; opacity:1 !important; text-shadow:none; }
-    .dw-header-brand, .dw-header-brand * { opacity:1 !important; }
-    .dw-header-sub { color:#718096 !important; opacity:1 !important; }
+    .dw-header-title {
+      display:block; font-size:1.55rem; line-height:1.1; font-weight:900;
+      color:#14233d !important; -webkit-text-fill-color:#14233d !important;
+      letter-spacing:-.045em; opacity:1 !important; text-shadow:none !important;
+    }
+    .dw-header-brand, .dw-header-brand div, .dw-header-brand span {
+      opacity:1 !important; filter:none !important;
+    }
+    .dw-header-sub {
+      display:block; color:#52627a !important; -webkit-text-fill-color:#52627a !important;
+      opacity:1 !important; font-weight:500;
+    }
     .dw-header-sub { color:var(--dw-muted); margin:5px 0 0; font-size:.82rem; }
     .dw-header-status {
       display:inline-flex; align-items:center; gap:7px; padding:7px 11px;
@@ -313,7 +322,7 @@ if page == "Overview":
     d.metric("Synthetic experiment", "Completed" if experiment_state else "Not run")
 
     st.markdown("### Operational status")
-    left, right = st.columns([1.35, 1])
+    left, right = st.columns([1.45, 1])
     with left:
         with st.container(border=True):
             st.markdown("**Recent drift events**")
@@ -324,25 +333,70 @@ if page == "Overview":
                     hide_index=True,
                 )
             else:
-                st.info(
-                    "No persisted events yet. Run a stream replay to start building "
-                    "your monitoring history."
+                st.markdown(
+                    "<div style='padding:22px 14px;text-align:center'>"
+                    "<div style='font-size:28px;margin-bottom:8px'>✓</div>"
+                    "<div style='font-weight:750;color:#17243b'>No drift events recorded</div>"
+                    "<div style='color:#718096;font-size:13px;margin-top:5px'>"
+                    "Your event history will appear here after a live stream run.</div>"
+                    "</div>",
+                    unsafe_allow_html=True,
                 )
     with right:
         with st.container(border=True):
             st.markdown("**Monitoring coverage**")
             coverage_rows = [
-                ("Batch comparison", "Two CSVs or automatic split"),
-                ("Statistical checks", "PSI · KS · Wasserstein · Jensen–Shannon"),
-                ("Streaming detectors", "Page-Hinkley · optional ADWIN"),
-                ("Event persistence", "Local SQLite event store"),
-                ("Experiment lab", "Synthetic drift and model impact"),
+                ("CSV comparison", "Batch", "Two-file and split workflows"),
+                ("Statistical detectors", "4 checks", "PSI, KS, Wasserstein, Jensen–Shannon"),
+                ("Streaming", "Online", "Page-Hinkley and optional ADWIN"),
+                ("Event history", "SQLite", "Persisted and exportable events"),
+                ("Synthetic lab", "Testing", "Drift scenarios and model impact"),
             ]
-            for label, detail in coverage_rows:
+            for label, tag, detail in coverage_rows:
                 st.markdown(
-                    f"**{label}**  \n<span class='dw-muted'>{detail}</span>",
+                    f"<div style='display:flex;justify-content:space-between;gap:10px;"
+                    f"align-items:center;padding:9px 0;border-bottom:1px solid #edf0f5'>"
+                    f"<div><div style='font-weight:700;color:#17243b;font-size:13px'>{label}</div>"
+                    f"<div style='color:#718096;font-size:12px'>{detail}</div></div>"
+                    f"<span style='white-space:nowrap;background:#edf2ff;color:#315efb;"
+                    f"padding:4px 8px;border-radius:12px;font-size:10px;font-weight:750'>{tag}</span>"
+                    f"</div>",
                     unsafe_allow_html=True,
                 )
+
+    st.markdown("### Workspace snapshot")
+    snapshot_a, snapshot_b, snapshot_c = st.columns(3)
+    with snapshot_a:
+        with st.container(border=True):
+            st.markdown("**Batch analysis**")
+            if csv_state:
+                st.metric("Features evaluated", f"{len(csv_state['report']):,}")
+                st.caption("Latest CSV comparison is available.")
+            else:
+                st.markdown("No dataset comparison yet.")
+                st.caption("Upload reference and current data to begin.")
+    with snapshot_b:
+        with st.container(border=True):
+            st.markdown("**Streaming activity**")
+            stream_state = st.session_state.get("last_stream_run")
+            if stream_state:
+                st.metric("Samples processed", f"{stream_state['rows_processed']:,}")
+                st.caption(f"{len(stream_state['events']):,} events detected in the latest run.")
+            else:
+                st.markdown("No stream replay yet.")
+                st.caption("Upload a time-ordered CSV to monitor incoming samples.")
+    with snapshot_c:
+        with st.container(border=True):
+            st.markdown("**Synthetic experiment**")
+            if experiment_state:
+                st.metric("Latest scenario", experiment_state["drift_type"])
+                st.caption(
+                    f"Model accuracy: {experiment_state['results']['accuracy_before']:.3f} "
+                    f"before · {experiment_state['results']['accuracy_after']:.3f} after."
+                )
+            else:
+                st.markdown("No experiment run yet.")
+                st.caption("Configure a scenario in the sidebar and run the synthetic lab.")
 
     if csv_state:
         st.markdown("### Latest uploaded-data analysis")
