@@ -5,6 +5,12 @@ import pandas as pd
 import streamlit as st
 import plotly.express as px
 
+from driftwatch.data_ingestion import (
+    compare_numeric_features,
+    load_csv,
+    split_reference_current,
+    validate_dataset_pair,
+)
 from driftwatch.detectors import calculate_psi, ks_test, adwin_test
 from driftwatch.simulation import make_dataset, inject_drift, evaluate_model
 
@@ -12,6 +18,99 @@ st.set_page_config(page_title="DriftWatch", page_icon="📡", layout="wide")
 st.title("📡 DriftWatch")
 st.caption("Monitor changing data distributions and understand their impact on model performance.")
 
+st.header("Upload and compare CSV datasets")
+upload_mode = st.radio(
+    "How would you like to provide data?",
+    ["Upload reference and current CSV files", "Upload one CSV and split it automatically"],
+    horizontal=True,
+    key="csv_upload_mode",
+)
+reference_fraction = 0.7
+if upload_mode == "Upload one CSV and split it automatically":
+    reference_fraction = st.slider(
+        "Reference portion (%)", min_value=20, max_value=80, value=70, step=5,
+        help="The first portion of rows is the reference baseline; the remaining rows are current data.",
+    ) / 100.0
+
+with st.form("csv_drift_upload_form"):
+    if upload_mode == "Upload reference and current CSV files":
+        reference_file = st.file_uploader("Reference dataset (.csv)", type=["csv"], key="reference_csv")
+        current_file = st.file_uploader("Current dataset (.csv)", type=["csv"], key="current_csv")
+        single_file = None
+    else:
+        single_file = st.file_uploader("Dataset to split (.csv)", type=["csv"], key="single_csv")
+        reference_file = current_file = None
+    analyze_upload = st.form_submit_button("Analyze uploaded data", type="primary")
+
+if analyze_upload:
+    try:
+        with st.spinner("Validating CSV data and calculating drift metrics..."):
+            if upload_mode == "Upload reference and current CSV files":
+                if reference_file is None or current_file is None:
+                    raise ValueError("Please upload both the reference and current CSV files.")
+                reference_frame = load_csv(reference_file)
+                current_frame = load_csv(current_file)
+            else:
+                if single_file is None:
+                    raise ValueError("Please upload a CSV file.")
+                combined_frame = load_csv(single_file)
+                reference_frame, current_frame = split_reference_current(
+                    combined_frame, reference_fraction=reference_fraction
+                )
+            reference_frame, current_frame, numeric_features = validate_dataset_pair(
+                reference_frame, current_frame
+            )
+            report = compare_numeric_features(reference_frame, current_frame, numeric_features)
+            st.session_state["csv_analysis"] = {
+                "reference": reference_frame,
+                "current": current_frame,
+                "report": report,
+                "mode": upload_mode,
+            }
+    except (TypeError, ValueError) as exc:
+        st.error(str(exc))
+
+if "csv_analysis" in st.session_state:
+    uploaded = st.session_state["csv_analysis"]
+    reference_frame = uploaded["reference"]
+    current_frame = uploaded["current"]
+    report = uploaded["report"]
+    st.subheader("CSV analysis results")
+    st.caption(uploaded["mode"])
+    metric1, metric2, metric3 = st.columns(3)
+    metric1.metric("Reference rows", f"{len(reference_frame):,}")
+    metric2.metric("Current rows", f"{len(current_frame):,}")
+    metric3.metric("Features analyzed", f"{len(report):,}")
+    st.dataframe(report, use_container_width=True, hide_index=True)
+    selected_feature = st.selectbox(
+        "Inspect feature distribution", report["Feature"].tolist(), key="uploaded_feature"
+    )
+    distribution = pd.DataFrame({
+        "Value": pd.concat(
+            [reference_frame[selected_feature], current_frame[selected_feature]],
+            ignore_index=True,
+        ),
+        "Dataset": (
+            ["Reference"] * len(reference_frame) + ["Current"] * len(current_frame)
+        ),
+    })
+    st.plotly_chart(
+        px.histogram(
+            distribution, x="Value", color="Dataset", barmode="overlay",
+            histnorm="probability density", opacity=0.55,
+            title=f"Uploaded data: {selected_feature}",
+        ),
+        use_container_width=True,
+    )
+    st.download_button(
+        "Download drift report (CSV)",
+        data=report.to_csv(index=False).encode("utf-8"),
+        file_name="driftwatch_csv_drift_report.csv",
+        mime="text/csv",
+    )
+
+st.divider()
+st.header("Synthetic drift experiment")
 with st.sidebar:
     st.header("Experiment settings")
     n_samples = st.slider("Number of samples", 500, 10000, 3000, step=500)
@@ -20,7 +119,7 @@ with st.sidebar:
     drift_start = st.slider("Drift starts at (%)", 40, 90, 65, 5)
     random_state = st.number_input("Random seed", min_value=0, max_value=9999, value=42)
 
-if st.button("Run drift experiment", type="primary"):
+if st.button("Run drift experiment", type="secondary"):
     with st.spinner("Generating data and running detectors..."):
         X, y = make_dataset(n_samples=int(n_samples), random_state=int(random_state))
         split = int(len(X) * drift_start / 100)
@@ -35,14 +134,7 @@ if st.button("Run drift experiment", type="primary"):
         }
 
 if "experiment" not in st.session_state:
-    st.info("Choose an experiment in the sidebar, then click **Run drift experiment**.")
-    st.markdown("""
-    **What this prototype does**
-    - Creates a labelled synthetic dataset.
-    - Injects feature, covariate, or concept drift after a selected point.
-    - Compares PSI, Kolmogorov–Smirnov (KS), and ADWIN where installed.
-    - Compares model performance before and after the drift point.
-    """)
+    st.info("Upload CSV data above, or configure a synthetic experiment in the sidebar.")
     st.stop()
 
 exp = st.session_state["experiment"]
