@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+import json
+
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -12,126 +15,180 @@ from driftwatch.data_ingestion import (
     validate_dataset_pair,
 )
 from driftwatch.detectors import calculate_psi, ks_test, adwin_test
+from driftwatch.event_store import DriftEventStore
 from driftwatch.simulation import make_dataset, inject_drift, evaluate_model
+from driftwatch.streaming import StreamingDriftMonitor
 
 
-# ---------------------------------------------------------------------------
-# Page configuration and visual system
-# ---------------------------------------------------------------------------
+# =============================================================================
+# Configuration and enterprise design system
+# =============================================================================
 st.set_page_config(
-    page_title="DriftWatch | Data Monitoring",
+    page_title="DriftWatch | Observability",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
+EVENT_DB_PATH = Path("data") / "driftwatch_events.db"
+event_store = DriftEventStore(EVENT_DB_PATH)
+
 st.markdown(
     """
     <style>
-      :root {
-        --dw-ink: #172b4d;
-        --dw-muted: #64748b;
-        --dw-blue: #2563eb;
-        --dw-blue-soft: #eff6ff;
-        --dw-border: #e2e8f0;
-        --dw-surface: #ffffff;
-        --dw-canvas: #f6f8fc;
-      }
-      .stApp { background: var(--dw-canvas); color: var(--dw-ink); }
-      [data-testid="stHeader"] { background: rgba(246,248,252,.92); }
-      [data-testid="stSidebar"] {
-        background: #ffffff;
-        border-right: 1px solid var(--dw-border);
-      }
-      [data-testid="stSidebar"] > div { padding-top: 1.25rem; }
-      .block-container { max-width: 1440px; padding-top: 2rem; padding-bottom: 3rem; }
-      h1, h2, h3 { color: var(--dw-ink); letter-spacing: -0.025em; }
-      h1 { font-weight: 750; }
-      h2 { font-weight: 700; margin-top: .35rem; }
-      p, label, [data-testid="stCaptionContainer"] { color: var(--dw-muted); }
-      [data-testid="stMetric"] {
-        background: var(--dw-surface);
-        border: 1px solid var(--dw-border);
-        border-radius: 14px;
-        padding: 16px 18px;
-        box-shadow: 0 2px 8px rgba(15,23,42,.035);
-      }
-      [data-testid="stMetricLabel"] p { color: var(--dw-muted); font-weight: 600; }
-      [data-testid="stMetricValue"] { color: var(--dw-ink); font-weight: 750; }
-      [data-testid="stVerticalBlockBorderWrapper"] {
-        border-color: var(--dw-border);
-        border-radius: 14px;
-        background: var(--dw-surface);
-      }
-      .stButton > button, .stDownloadButton > button, [data-testid="stFormSubmitButton"] button {
-        border-radius: 9px;
-        min-height: 2.55rem;
-        font-weight: 650;
-        border: 1px solid #cbd5e1;
-        transition: all .15s ease;
-      }
-      .stButton > button[kind="primary"], [data-testid="stFormSubmitButton"] button[kind="primary"] {
-        background: var(--dw-blue);
-        border-color: var(--dw-blue);
-        color: white;
-      }
-      .stButton > button:hover, .stDownloadButton > button:hover {
-        border-color: var(--dw-blue);
-        color: var(--dw-blue);
-      }
-      [data-testid="stDataFrame"], [data-testid="stTable"] {
-        border: 1px solid var(--dw-border);
-        border-radius: 10px;
-        overflow: hidden;
-      }
-      [data-baseweb="input"] input, [data-baseweb="select"] > div,
-      [data-testid="stFileUploader"] section {
-        border-radius: 9px;
-      }
-      [data-testid="stFileUploader"] section {
-        background: #fbfdff;
-        border: 1px dashed #b8c7dc;
-      }
-      [data-testid="stTabs"] [data-baseweb="tab-list"] {
-        gap: 8px;
-        border-bottom: 1px solid var(--dw-border);
-      }
-      [data-testid="stTabs"] button[role="tab"] {
-        border-radius: 9px 9px 0 0;
-        padding: 12px 18px;
-        font-weight: 650;
-      }
-      .dw-brand {
-        display:flex; align-items:center; gap:12px; margin-bottom:8px;
-      }
-      .dw-mark {
-        display:flex; align-items:center; justify-content:center;
-        width:44px; height:44px; border-radius:13px;
-        background:var(--dw-blue-soft); color:var(--dw-blue);
-        font-size:23px; font-weight:800;
-      }
-      .dw-brand-name { font-size:1.65rem; font-weight:800; color:var(--dw-ink); letter-spacing:-.04em; }
-      .dw-subtitle { color:var(--dw-muted); margin:0 0 1.5rem 56px; font-size:.94rem; }
-      .dw-eyebrow { color:var(--dw-blue); text-transform:uppercase; letter-spacing:.11em; font-size:.72rem; font-weight:800; }
-      .dw-panel-title { color:var(--dw-ink); font-size:1.08rem; font-weight:750; margin-bottom:.2rem; }
-      .dw-panel-copy { color:var(--dw-muted); font-size:.9rem; }
-      .dw-sidebar-brand { padding: 4px 8px 18px; border-bottom:1px solid var(--dw-border); margin-bottom:18px; }
-      .dw-sidebar-brand strong { display:block; color:var(--dw-ink); font-size:1.2rem; }
-      .dw-sidebar-brand span { color:var(--dw-muted); font-size:.78rem; }
-      div[data-testid="stAlert"] { border-radius: 10px; }
+    :root {
+      --dw-ink:#172b4d; --dw-muted:#64748b; --dw-blue:#2563eb;
+      --dw-blue-dark:#1d4ed8; --dw-blue-pale:#eff6ff; --dw-canvas:#f4f7fb;
+      --dw-border:#e2e8f0; --dw-white:#fff; --dw-green:#15803d;
+      --dw-amber:#b45309; --dw-red:#b91c1c;
+    }
+    .stApp { background:var(--dw-canvas); color:var(--dw-ink); }
+    [data-testid="stHeader"] { background:rgba(244,247,251,.94); }
+    [data-testid="stSidebar"] { background:#fff; border-right:1px solid var(--dw-border); }
+    [data-testid="stSidebar"] > div { padding-top:1.15rem; }
+    .block-container { max-width:1500px; padding:1.6rem 2.2rem 3rem; }
+    h1,h2,h3,h4 { color:var(--dw-ink); letter-spacing:-.025em; }
+    h1 { font-size:2rem; font-weight:800; }
+    h2 { font-size:1.45rem; font-weight:750; }
+    h3 { font-size:1.12rem; font-weight:750; }
+    p, label, [data-testid="stCaptionContainer"] { color:var(--dw-muted); }
+    [data-testid="stMetric"] {
+      background:#fff; border:1px solid var(--dw-border); border-radius:13px;
+      padding:15px 17px; box-shadow:0 2px 8px rgba(15,23,42,.035);
+    }
+    [data-testid="stMetricLabel"] p { color:var(--dw-muted); font-weight:650; }
+    [data-testid="stMetricValue"] { color:var(--dw-ink); font-weight:800; }
+    [data-testid="stVerticalBlockBorderWrapper"] {
+      background:#fff; border-color:var(--dw-border); border-radius:13px;
+    }
+    .stButton > button, .stDownloadButton > button,
+    [data-testid="stFormSubmitButton"] button {
+      min-height:2.45rem; border-radius:8px; font-weight:650;
+      border:1px solid #cbd5e1; transition:all .15s ease;
+    }
+    .stButton > button[kind="primary"],
+    [data-testid="stFormSubmitButton"] button[kind="primary"] {
+      background:var(--dw-blue); border-color:var(--dw-blue); color:#fff;
+    }
+    .stButton > button:hover, .stDownloadButton > button:hover {
+      border-color:var(--dw-blue); color:var(--dw-blue);
+    }
+    [data-testid="stDataFrame"] { border:1px solid var(--dw-border); border-radius:9px; overflow:hidden; }
+    [data-testid="stFileUploader"] section { background:#fbfdff; border:1px dashed #b8c7dc; border-radius:9px; }
+    [data-testid="stTabs"] [data-baseweb="tab-list"] { gap:5px; border-bottom:1px solid var(--dw-border); }
+    [data-testid="stTabs"] button[role="tab"] { padding:11px 16px; font-weight:650; }
+    div[data-testid="stAlert"] { border-radius:9px; }
+    .dw-sidebar-brand {
+      padding:5px 9px 18px; margin-bottom:17px;
+      border-bottom:1px solid var(--dw-border);
+    }
+    .dw-logo {
+      display:flex; align-items:center; justify-content:center; width:38px; height:38px;
+      border-radius:10px; background:var(--dw-blue-pale); color:var(--dw-blue);
+      font-size:21px; font-weight:850; float:left; margin-right:10px;
+    }
+    .dw-sidebar-brand strong { display:block; color:var(--dw-ink); font-size:1.15rem; }
+    .dw-sidebar-brand span { color:var(--dw-muted); font-size:.75rem; }
+    .dw-header { display:flex; align-items:center; gap:12px; margin-bottom:3px; }
+    .dw-header-mark {
+      width:45px; height:45px; display:flex; align-items:center; justify-content:center;
+      border-radius:12px; background:var(--dw-blue); color:#fff; font-size:23px;
+    }
+    .dw-header-title { font-size:1.8rem; line-height:1.15; font-weight:850; color:var(--dw-ink); letter-spacing:-.04em; }
+    .dw-header-sub { color:var(--dw-muted); margin:7px 0 18px 57px; font-size:.9rem; }
+    .dw-eyebrow { color:var(--dw-blue); font-size:.7rem; text-transform:uppercase; letter-spacing:.13em; font-weight:850; }
+    .dw-muted { color:var(--dw-muted); }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# Sidebar identity and synthetic experiment controls
+
+# =============================================================================
+# Shared helpers
+# =============================================================================
+def _decision_counts(frame: pd.DataFrame) -> tuple[int, int]:
+    if frame.empty or "Decision" not in frame:
+        return 0, 0
+    flagged = frame["Decision"].astype(str).str.contains(
+        "Drift", case=False, na=False
+    )
+    return int(flagged.sum()), int(len(frame))
+
+
+def _severity_from_event(event: dict) -> str:
+    psi = event.get("psi")
+    if psi is None:
+        return "medium"
+    try:
+        value = float(psi)
+    except (TypeError, ValueError):
+        return "medium"
+    return "high" if value >= 0.2 else "medium"
+
+
+def _event_frame(events: list[dict]) -> pd.DataFrame:
+    if not events:
+        return pd.DataFrame(
+            columns=[
+                "Storage ID", "Timestamp", "Feature", "Decision",
+                "Severity", "Detectors", "PSI", "KS p-value",
+            ]
+        )
+    rows = []
+    for event in events:
+        rows.append(
+            {
+                "Storage ID": event.get("storage_id"),
+                "Timestamp": event.get("timestamp"),
+                "Feature": event.get("feature"),
+                "Decision": event.get("decision"),
+                "Severity": event.get("severity", "—"),
+                "Detectors": ", ".join(event.get("detectors", [])),
+                "PSI": event.get("psi"),
+                "KS p-value": event.get("ks_p_value"),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _plot_layout(fig):
+    fig.update_layout(
+        paper_bgcolor="#ffffff",
+        plot_bgcolor="#ffffff",
+        font_color="#334155",
+        margin=dict(l=12, r=12, t=55, b=12),
+        legend_title_text="",
+    )
+    fig.update_xaxes(showgrid=False, linecolor="#e2e8f0")
+    fig.update_yaxes(gridcolor="#edf2f7", zerolinecolor="#edf2f7")
+    return fig
+
+
+# =============================================================================
+# Sidebar: navigation and experiment configuration
+# =============================================================================
 with st.sidebar:
     st.markdown(
-        '<div class="dw-sidebar-brand"><strong>📡 DriftWatch</strong>'
-        '<span>Data observability workspace</span></div>',
+        '<div class="dw-sidebar-brand"><div class="dw-logo">D</div>'
+        '<strong>DriftWatch</strong><span>Enterprise data observability</span>'
+        '<div style="clear:both"></div></div>',
         unsafe_allow_html=True,
     )
-    st.markdown("#### Synthetic experiment settings")
+    page = st.radio(
+        "WORKSPACE",
+        [
+            "Overview",
+            "CSV monitoring",
+            "Live monitoring",
+            "Event history",
+            "Synthetic lab",
+        ],
+        label_visibility="visible",
+        key="dw_navigation",
+    )
+    st.markdown("---")
+    st.markdown("#### Synthetic experiment")
     n_samples = st.slider("Number of samples", 500, 10000, 3000, step=500)
     drift_type = st.selectbox(
         "Drift scenario",
@@ -141,93 +198,91 @@ with st.sidebar:
     drift_start = st.slider("Drift starts at (%)", 40, 90, 65, 5)
     random_state = st.number_input("Random seed", min_value=0, max_value=9999, value=42)
     st.markdown("---")
-    st.caption("DriftWatch · Data monitoring and experimentation")
+    st.caption("Monitoring workspace · CSV · Streaming · History")
 
 
-# Main application header
+# =============================================================================
+# Header and global persisted state
+# =============================================================================
 st.markdown(
-    '<div class="dw-brand"><div class="dw-mark">D</div>'
-    '<div class="dw-brand-name">DriftWatch</div></div>'
-    '<div class="dw-subtitle">Understand data changes before they affect your models.</div>',
+    '<div class="dw-header"><div class="dw-header-mark">⌁</div>'
+    '<div class="dw-header-title">DriftWatch</div></div>'
+    '<div class="dw-header-sub">Enterprise data observability · Monitor distribution changes and model risk</div>',
     unsafe_allow_html=True,
 )
-st.markdown(
-    '<div class="dw-eyebrow">Monitoring workspace</div>',
-    unsafe_allow_html=True,
-)
-overview_tab, csv_tab, experiment_tab = st.tabs(
-    ["Overview", "CSV monitoring", "Synthetic lab"]
-)
+event_total = event_store.count()
+header_left, header_right = st.columns([4, 1])
+with header_left:
+    st.markdown('<div class="dw-eyebrow">MONITORING WORKSPACE</div>', unsafe_allow_html=True)
+with header_right:
+    st.caption(f"Persisted events · {event_total:,}")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Overview
-# ---------------------------------------------------------------------------
-with overview_tab:
-    st.header("Workspace overview")
-    st.caption("A single place to compare datasets and run controlled drift experiments.")
+# =============================================================================
+if page == "Overview":
+    st.title("Monitoring overview")
+    st.caption("Operational snapshot of dataset analysis, live drift signals and experiment status.")
 
     csv_state = st.session_state.get("csv_analysis")
     experiment_state = st.session_state.get("experiment")
-    csv_features = len(csv_state["report"]) if csv_state else 0
-    csv_drift_count = (
-        int(csv_state["report"]["Decision"].astype(str).str.contains("Drift", case=False).sum())
-        if csv_state is not None and "Decision" in csv_state["report"]
-        else 0
+    recent_events = event_store.query(limit=5)
+    csv_flagged, csv_total = _decision_counts(
+        csv_state["report"] if csv_state else pd.DataFrame()
     )
 
-    top1, top2, top3 = st.columns(3)
-    top1.metric("CSV analysis", "Ready" if csv_state else "Not run")
-    top2.metric("Features analyzed", f"{csv_features:,}")
-    top3.metric("Features flagged", f"{csv_drift_count:,}")
+    a, b, c, d = st.columns(4)
+    a.metric("Persisted drift events", f"{event_total:,}")
+    b.metric("CSV features analyzed", f"{len(csv_state['report']):,}" if csv_state else "—")
+    c.metric("CSV features flagged", f"{csv_flagged:,}" if csv_state else "—")
+    d.metric("Synthetic experiment", "Completed" if experiment_state else "Not run")
 
-    st.markdown("### Get started")
-    left, right = st.columns(2)
+    st.markdown("### Operational status")
+    left, right = st.columns([1.25, 1])
     with left:
         with st.container(border=True):
-            st.markdown("**01 · Compare your data**")
-            st.markdown(
-                "Upload a reference baseline and a current CSV, or split one "
-                "chronologically ordered file into two comparison windows."
-            )
-            st.caption("PSI · KS · Wasserstein · Jensen–Shannon")
+            st.markdown("**Recent drift events**")
+            if recent_events:
+                st.dataframe(_event_frame(recent_events), use_container_width=True, hide_index=True)
+            else:
+                st.info("No persisted drift events yet. Run live monitoring to populate event history.")
     with right:
         with st.container(border=True):
-            st.markdown("**02 · Run a controlled experiment**")
+            st.markdown("**Monitoring capabilities**")
             st.markdown(
-                "Generate synthetic data, inject a selected drift scenario, "
-                "and compare detector signals and model performance."
+                "- CSV comparison: two-file and automatic split modes\n"
+                "- Statistical detectors: PSI, KS, Wasserstein and Jensen–Shannon\n"
+                "- Streaming: Page-Hinkley and optional ADWIN\n"
+                "- Persistent event history: SQLite\n"
+                "- Synthetic scenarios and model-performance comparison"
             )
-            st.caption("Simulation · Detectors · Model evaluation")
 
     if csv_state:
-        st.markdown("### Latest CSV analysis")
-        st.caption(csv_state["mode"])
+        st.markdown("### Latest uploaded-data analysis")
         st.dataframe(csv_state["report"], use_container_width=True, hide_index=True)
     if experiment_state:
+        result = experiment_state["results"]
         st.markdown("### Latest synthetic experiment")
-        exp_results = experiment_state["results"]
-        a, b, c = st.columns(3)
-        a.metric("Scenario", experiment_state["drift_type"])
-        b.metric("Accuracy before", f"{exp_results['accuracy_before']:.3f}")
-        c.metric(
+        x1, x2, x3 = st.columns(3)
+        x1.metric("Scenario", experiment_state["drift_type"])
+        x2.metric("Accuracy before", f"{result['accuracy_before']:.3f}")
+        x3.metric(
             "Accuracy after",
-            f"{exp_results['accuracy_after']:.3f}",
-            delta=f"{exp_results['accuracy_after'] - exp_results['accuracy_before']:+.3f}",
+            f"{result['accuracy_after']:.3f}",
+            delta=f"{result['accuracy_after'] - result['accuracy_before']:+.3f}",
         )
-    if not csv_state and not experiment_state:
-        st.info("No analyses yet. Start with CSV monitoring or run a synthetic experiment.")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # CSV monitoring
-# ---------------------------------------------------------------------------
-with csv_tab:
-    st.header("Upload and compare datasets")
-    st.caption("Validate two datasets and measure feature-level distribution changes.")
+# =============================================================================
+elif page == "CSV monitoring":
+    st.title("Dataset comparison")
+    st.caption("Upload reference and current data to identify feature-level distribution changes.")
 
     upload_mode = st.radio(
-        "Data input method",
+        "Dataset input method",
         [
             "Upload reference and current CSV files",
             "Upload one CSV and split it automatically",
@@ -238,24 +293,20 @@ with csv_tab:
     reference_fraction = 0.7
     if upload_mode == "Upload one CSV and split it automatically":
         reference_fraction = st.slider(
-            "Reference portion (%)",
-            min_value=20,
-            max_value=80,
-            value=70,
-            step=5,
-            help="The first portion of rows is the reference baseline; the remaining rows are current data.",
+            "Reference portion (%)", 20, 80, 70, 5,
+            help="The first portion of rows becomes the baseline; the remaining rows become current data.",
         ) / 100.0
 
     with st.container(border=True):
-        st.markdown("**Dataset files**")
+        st.markdown("#### Dataset sources")
         with st.form("csv_drift_upload_form", clear_on_submit=False):
             if upload_mode == "Upload reference and current CSV files":
-                file_col1, file_col2 = st.columns(2)
-                with file_col1:
+                file_a, file_b = st.columns(2)
+                with file_a:
                     reference_file = st.file_uploader(
                         "Reference dataset (.csv)", type=["csv"], key="reference_csv"
                     )
-                with file_col2:
+                with file_b:
                     current_file = st.file_uploader(
                         "Current dataset (.csv)", type=["csv"], key="current_csv"
                     )
@@ -266,12 +317,10 @@ with csv_tab:
                 )
                 reference_file = current_file = None
             analyze_upload = st.form_submit_button(
-                "Analyze uploaded data", type="primary", use_container_width=True
+                "Run drift analysis", type="primary", use_container_width=True
             )
 
     if analyze_upload:
-        # Clear old results before processing a new submission so invalid uploads
-        # cannot leave stale metrics or charts on screen.
         st.session_state.pop("csv_analysis", None)
         try:
             with st.spinner("Validating datasets and calculating drift metrics..."):
@@ -314,42 +363,39 @@ with csv_tab:
         if report[missing_columns].to_numpy().sum() > 0:
             st.warning(
                 "Missing values were found. Drift metrics use finite numeric values only; "
-                "missing and non-finite values are excluded from the calculations."
+                "missing and non-finite values are excluded from calculations."
             )
-            missing_summary = report[
-                [
-                    "Feature",
-                    "Reference missing",
-                    "Current missing",
-                    "Reference finite n",
-                    "Current finite n",
-                ]
-            ]
-            st.dataframe(missing_summary, use_container_width=True, hide_index=True)
+            st.dataframe(
+                report[
+                    [
+                        "Feature", "Reference missing", "Current missing",
+                        "Reference finite n", "Current finite n",
+                    ]
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
         else:
             st.success("No missing values found in the analyzed numeric features.")
 
-        k1, k2, k3 = st.columns(3)
+        flagged, total = _decision_counts(report)
+        k1, k2, k3, k4 = st.columns(4)
         k1.metric("Reference rows", f"{len(reference_frame):,}")
         k2.metric("Current rows", f"{len(current_frame):,}")
         k3.metric("Features analyzed", f"{len(report):,}")
+        k4.metric("Features flagged", f"{flagged:,}")
 
-        st.markdown("### Feature-level drift results")
+        st.markdown("### Feature-level detector results")
         st.dataframe(report, use_container_width=True, hide_index=True)
 
-        st.markdown("### Feature distribution")
+        st.markdown("### Distribution explorer")
         selected_feature = st.selectbox(
-            "Select a feature",
-            report["Feature"].tolist(),
-            key="uploaded_feature",
+            "Feature", report["Feature"].tolist(), key="uploaded_feature"
         )
         distribution = pd.DataFrame(
             {
                 "Value": pd.concat(
-                    [
-                        reference_frame[selected_feature],
-                        current_frame[selected_feature],
-                    ],
+                    [reference_frame[selected_feature], current_frame[selected_feature]],
                     ignore_index=True,
                 ),
                 "Dataset": (
@@ -368,33 +414,245 @@ with csv_tab:
             color_discrete_map={"Reference": "#2563eb", "Current": "#f59e0b"},
             title=f"Reference vs current · {selected_feature}",
         )
-        fig.update_layout(
-            paper_bgcolor="white",
-            plot_bgcolor="white",
-            font_color="#334155",
-            legend_title_text="Dataset",
-            margin=dict(l=12, r=12, t=55, b=12),
-        )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(_plot_layout(fig), use_container_width=True)
         st.download_button(
-            "Download drift report (CSV)",
+            "Export drift report (CSV)",
             data=report.to_csv(index=False).encode("utf-8"),
             file_name="driftwatch_csv_drift_report.csv",
             mime="text/csv",
         )
     else:
-        st.info("Upload your CSV dataset(s) above to generate a feature-level drift report.")
+        st.info("Upload CSV dataset(s) to generate feature-level drift metrics.")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
+# Live streaming monitoring
+# =============================================================================
+elif page == "Live monitoring":
+    st.title("Live stream monitoring")
+    st.caption(
+        "Replay rows from a CSV as a stream, establish a reference window, "
+        "and persist detected drift events to the event store."
+    )
+
+    with st.container(border=True):
+        st.markdown("#### Stream source and detector configuration")
+        stream_file = st.file_uploader(
+            "Upload stream data (.csv)", type=["csv"], key="stream_csv"
+        )
+        stream_a, stream_b, stream_c = st.columns(3)
+        with stream_a:
+            reference_window = st.number_input(
+                "Reference window", min_value=10, max_value=10000, value=200, step=10
+            )
+        with stream_b:
+            current_window = st.number_input(
+                "Current window", min_value=10, max_value=10000, value=100, step=10
+            )
+        with stream_c:
+            check_interval = st.number_input(
+                "Check interval", min_value=1, max_value=1000, value=25, step=1
+            )
+
+        stream_d, stream_e, stream_f = st.columns(3)
+        with stream_d:
+            psi_threshold = st.number_input(
+                "PSI alert threshold", min_value=0.0, max_value=5.0, value=0.2, step=0.05
+            )
+        with stream_e:
+            enable_page_hinkley = st.checkbox("Enable Page-Hinkley", value=True)
+        with stream_f:
+            enable_adwin = st.checkbox("Enable ADWIN (if River installed)", value=False)
+
+        if stream_file is not None:
+            try:
+                stream_preview = load_csv(stream_file)
+                numeric_columns = stream_preview.select_dtypes(include=[np.number]).columns.tolist()
+                if numeric_columns:
+                    selected_stream_features = st.multiselect(
+                        "Numeric features to monitor",
+                        numeric_columns,
+                        default=numeric_columns[: min(3, len(numeric_columns))],
+                        key="stream_features",
+                    )
+                else:
+                    selected_stream_features = []
+                    st.warning("The uploaded CSV has no numeric columns to monitor.")
+            except (TypeError, ValueError) as exc:
+                selected_stream_features = []
+                st.error(str(exc))
+        else:
+            stream_preview = None
+            selected_stream_features = []
+
+        run_stream = st.button(
+            "Process stream and detect drift",
+            type="primary",
+            use_container_width=True,
+            disabled=stream_file is None or not selected_stream_features,
+        )
+
+    if run_stream:
+        try:
+            # Re-read from the uploader so the CSV loader applies the same
+            # validation and size/encoding rules as the batch upload workflow.
+            stream_frame = load_csv(stream_file)
+            stream_values = stream_frame[selected_stream_features].apply(
+                pd.to_numeric, errors="coerce"
+            )
+            finite_mask = np.isfinite(stream_values.to_numpy(dtype=float)).all(axis=1)
+            valid_stream = stream_values.loc[finite_mask]
+            skipped_rows = int((~finite_mask).sum())
+            required_rows = int(reference_window) + int(current_window)
+            if len(valid_stream) < required_rows:
+                raise ValueError(
+                    f"At least {required_rows} finite rows are required for the selected "
+                    f"reference and current windows; found {len(valid_stream)}."
+                )
+
+            monitor = StreamingDriftMonitor(
+                reference_window_size=int(reference_window),
+                current_window_size=int(current_window),
+                check_interval=int(check_interval),
+                psi_threshold=float(psi_threshold),
+                features=selected_stream_features,
+                enable_adwin=bool(enable_adwin),
+                enable_page_hinkley=bool(enable_page_hinkley),
+            )
+            emitted = []
+            progress = st.progress(0, text="Processing stream...")
+            records = valid_stream.to_dict(orient="records")
+            for index, row in enumerate(records):
+                emitted.extend(monitor.update(row))
+                if index % max(1, len(records) // 100) == 0 or index + 1 == len(records):
+                    progress.progress(
+                        (index + 1) / len(records),
+                        text=f"Processed {index + 1:,} of {len(records):,} samples",
+                    )
+            progress.empty()
+
+            persistable = []
+            for event in emitted:
+                enriched = dict(event)
+                enriched["severity"] = _severity_from_event(enriched)
+                persistable.append(enriched)
+            stored_ids = event_store.append_many(persistable)
+            st.session_state["last_stream_run"] = {
+                "snapshot": monitor.snapshot(),
+                "events": emitted,
+                "stored_ids": stored_ids,
+                "rows_processed": len(valid_stream),
+                "rows_skipped": skipped_rows,
+                "features": selected_stream_features,
+            }
+            st.success(
+                f"Stream processing complete. {len(valid_stream):,} rows processed; "
+                f"{len(emitted):,} drift events detected and {len(stored_ids):,} persisted."
+            )
+            if skipped_rows:
+                st.warning(
+                    f"{skipped_rows:,} rows containing missing or non-finite values "
+                    "were excluded before streaming."
+                )
+        except (TypeError, ValueError) as exc:
+            st.error(str(exc))
+
+    last_run = st.session_state.get("last_stream_run")
+    if last_run:
+        st.markdown("### Stream run summary")
+        snap = last_run["snapshot"]
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("Samples processed", f"{last_run['rows_processed']:,}")
+        s2.metric("Samples seen", f"{snap['samples_seen']:,}")
+        s3.metric("Drifting features", f"{len(snap['drifting_features']):,}")
+        s4.metric("Events persisted", f"{len(last_run['stored_ids']):,}")
+        st.caption(
+            f"Reference window: {snap['reference_samples']:,} · "
+            f"Current window: {snap['current_samples']:,} · "
+            f"Features: {', '.join(last_run['features'])}"
+        )
+        if last_run["events"]:
+            st.markdown("### Events detected in this run")
+            st.dataframe(
+                _event_frame(last_run["events"]),
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("No drift events were emitted during this stream replay.")
+
+
+# =============================================================================
+# Persistent event history
+# =============================================================================
+elif page == "Event history":
+    st.title("Drift event history")
+    st.caption("Search and export drift events persisted in the local SQLite event store.")
+
+    all_events = event_store.query(limit=1000)
+    all_features = sorted({str(event["feature"]) for event in all_events})
+    filter_a, filter_b, filter_c = st.columns(3)
+    with filter_a:
+        feature_filter = st.selectbox("Feature", ["All"] + all_features)
+    with filter_b:
+        decision_filter = st.selectbox("Decision", ["All", "Drift", "No drift"])
+    with filter_c:
+        severity_filter = st.selectbox("Severity", ["All", "high", "medium", "low"])
+
+    limit = st.selectbox("Rows per page", [25, 50, 100, 250], index=1)
+    offset = st.number_input("Offset", min_value=0, max_value=100000, value=0, step=int(limit))
+    query_args = {
+        "feature": None if feature_filter == "All" else feature_filter,
+        "decision": None if decision_filter == "All" else decision_filter,
+        "severity": None if severity_filter == "All" else severity_filter,
+        "limit": int(limit),
+        "offset": int(offset),
+    }
+    filtered_events = event_store.query(**query_args)
+    total_filtered = event_store.count(feature=query_args["feature"])
+
+    h1, h2, h3 = st.columns(3)
+    h1.metric("Total stored events", f"{event_total:,}")
+    h2.metric("Matching events loaded", f"{len(filtered_events):,}")
+    h3.metric("Selected feature events", f"{total_filtered:,}")
+
+    if filtered_events:
+        st.dataframe(
+            _event_frame(filtered_events),
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.info("No events match the selected filters.")
+
+    export_a, export_b = st.columns(2)
+    with export_a:
+        st.download_button(
+            "Export filtered history (CSV)",
+            data=event_store.export_csv(**query_args).encode("utf-8"),
+            file_name="driftwatch_event_history.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+    with export_b:
+        st.download_button(
+            "Export filtered history (JSON)",
+            data=event_store.export_json(**query_args).encode("utf-8"),
+            file_name="driftwatch_event_history.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+
+
+# =============================================================================
 # Synthetic experiment lab
-# ---------------------------------------------------------------------------
-with experiment_tab:
-    st.header("Synthetic drift experiment")
-    st.caption("Generate controlled distribution changes and evaluate detector and model behaviour.")
+# =============================================================================
+elif page == "Synthetic lab":
+    st.title("Synthetic drift laboratory")
+    st.caption("Inject controlled changes and evaluate statistical signals and predictive impact.")
 
     if st.button("Run drift experiment", type="primary"):
-        with st.spinner("Generating data and running detectors..."):
+        with st.spinner("Generating data and evaluating model performance..."):
             X, y = make_dataset(
                 n_samples=int(n_samples), random_state=int(random_state)
             )
@@ -418,15 +676,10 @@ with experiment_tab:
             }
 
     if "experiment" not in st.session_state:
-        st.info("Configure the experiment in the sidebar, then select Run drift experiment.")
+        st.info("Configure the scenario in the sidebar and run the experiment.")
     else:
         exp = st.session_state["experiment"]
-        X, y, split, results = (
-            exp["X"],
-            exp["y"],
-            exp["split"],
-            exp["results"],
-        )
+        X, split, results = exp["X"], exp["split"], exp["results"]
 
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Scenario", exp["drift_type"])
@@ -439,7 +692,9 @@ with experiment_tab:
         )
 
         st.markdown("### 01 · Data distribution")
-        feature = st.selectbox("Feature to inspect", list(X.columns), key="synthetic_feature")
+        feature = st.selectbox(
+            "Feature to inspect", list(X.columns), key="synthetic_feature"
+        )
         plot_df = pd.DataFrame(
             {
                 feature: X[feature],
@@ -458,29 +713,21 @@ with experiment_tab:
             color_discrete_map={"Reference": "#2563eb", "Current": "#f59e0b"},
             title=f"Reference vs current distribution · {feature}",
         )
-        fig.update_layout(
-            paper_bgcolor="white",
-            plot_bgcolor="white",
-            font_color="#334155",
-            margin=dict(l=12, r=12, t=55, b=12),
-        )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(_plot_layout(fig), use_container_width=True)
 
-        st.markdown("### 02 · Drift detection")
+        st.markdown("### 02 · Statistical and online detectors")
         reference_values = X.iloc[:split][feature].to_numpy()
         current_values = X.iloc[split:][feature].to_numpy()
         psi = calculate_psi(reference_values, current_values)
         ks_stat, ks_p, ks_drift = ks_test(reference_values, current_values)
         adwin = adwin_test(np.r_[reference_values, current_values], split)
-
         detector_df = pd.DataFrame(
             [
                 {
                     "Detector": "PSI",
                     "Score": psi,
-                    "Decision": (
-                        "Drift" if psi >= 0.2
-                        else ("Possible drift" if psi >= 0.1 else "No drift")
+                    "Decision": "Drift" if psi >= 0.2 else (
+                        "Possible drift" if psi >= 0.1 else "No drift"
                     ),
                     "Interpretation": "PSI < 0.1: stable; 0.1–0.2: moderate; ≥ 0.2: significant",
                 },
@@ -500,14 +747,14 @@ with experiment_tab:
         )
         st.dataframe(detector_df, use_container_width=True, hide_index=True)
 
-        d1, d2 = st.columns(2)
-        d1.metric("PSI", f"{psi:.4f}")
-        d1.caption("Population Stability Index. Thresholds are practical heuristics, not universal guarantees.")
-        d2.metric("KS p-value", f"{ks_p:.4g}")
-        d2.caption("A small p-value indicates evidence that the two samples differ.")
+        p1, p2 = st.columns(2)
+        p1.metric("PSI", f"{psi:.4f}")
+        p1.caption("Population Stability Index; thresholds are practical heuristics.")
+        p2.metric("KS p-value", f"{ks_p:.4g}")
+        p2.caption("A small p-value indicates evidence that sample distributions differ.")
 
         st.markdown("### 03 · Model performance")
-        perf_df = pd.DataFrame(
+        performance = pd.DataFrame(
             {
                 "Period": ["Before drift", "After drift"],
                 "Accuracy": [results["accuracy_before"], results["accuracy_after"]],
@@ -515,7 +762,7 @@ with experiment_tab:
             }
         )
         perf_fig = px.bar(
-            perf_df.melt("Period", var_name="Metric", value_name="Score"),
+            performance.melt("Period", var_name="Metric", value_name="Score"),
             x="Metric",
             y="Score",
             color="Period",
@@ -524,19 +771,13 @@ with experiment_tab:
             color_discrete_map={"Before drift": "#2563eb", "After drift": "#f59e0b"},
             title="Predictive performance comparison",
         )
-        perf_fig.update_layout(
-            paper_bgcolor="white",
-            plot_bgcolor="white",
-            font_color="#334155",
-            margin=dict(l=12, r=12, t=55, b=12),
-        )
-        st.plotly_chart(perf_fig, use_container_width=True)
-        st.dataframe(perf_df, use_container_width=True, hide_index=True)
+        st.plotly_chart(_plot_layout(perf_fig), use_container_width=True)
+        st.dataframe(performance, use_container_width=True, hide_index=True)
 
         with st.expander("Experiment interpretation"):
             st.write(
-                "The reference period is used as the baseline distribution. The current period "
-                "is compared against it. A drift alert indicates a distributional change; it "
-                "does not automatically prove that model quality has degraded. Confirm impact "
-                "using labelled outcomes and performance metrics."
+                "The reference period establishes the baseline distribution. The current "
+                "period is compared against it. A drift alert indicates a distributional "
+                "change; it does not automatically prove model quality has degraded. "
+                "Confirm impact using labelled outcomes and performance metrics."
             )
