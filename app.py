@@ -43,6 +43,9 @@ with st.form("csv_drift_upload_form"):
     analyze_upload = st.form_submit_button("Analyze uploaded data", type="primary")
 
 if analyze_upload:
+    # Invalidate previous results before processing a new submission.
+    # If validation or analysis fails, stale results must not remain visible.
+    st.session_state.pop("csv_analysis", None)
     try:
         with st.spinner("Validating CSV data and calculating drift metrics..."):
             if upload_mode == "Upload reference and current CSV files":
