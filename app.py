@@ -270,16 +270,6 @@ with st.sidebar:
         key="dw_navigation",
     )
     st.markdown("---")
-    st.markdown("#### Synthetic experiment")
-    n_samples = st.slider("Number of samples", 500, 10000, 3000, step=500)
-    drift_type = st.selectbox(
-        "Drift scenario",
-        ["No drift", "Feature drift", "Covariate drift", "Concept drift"],
-    )
-    drift_strength = st.slider("Drift strength", 0.1, 3.0, 1.0, 0.1)
-    drift_start = st.slider("Drift starts at (%)", 40, 90, 65, 5)
-    random_state = st.number_input("Random seed", min_value=0, max_value=9999, value=42)
-    st.markdown("---")
     st.caption("Monitoring workspace · CSV · Streaming · History")
 
 
@@ -899,7 +889,38 @@ elif page == "Event history":
 # =============================================================================
 elif page == "Synthetic lab":
     st.title("Synthetic drift laboratory")
-    st.caption("Inject controlled changes and evaluate statistical signals and predictive impact.")
+    st.caption("Configure a controlled drift scenario, generate data, and evaluate statistical signals and predictive impact.")
+
+    with st.container(border=True):
+        st.markdown("#### Experiment configuration")
+        config_a, config_b = st.columns(2)
+        with config_a:
+            n_samples = st.slider(
+                "Number of samples", 500, 10000, 3000, step=500,
+                key="synthetic_n_samples",
+            )
+            drift_type = st.selectbox(
+                "Drift scenario",
+                ["No drift", "Feature drift", "Covariate drift", "Concept drift"],
+                key="synthetic_drift_type",
+            )
+        with config_b:
+            drift_strength = st.slider(
+                "Drift strength", 0.1, 3.0, 1.0, 0.1,
+                key="synthetic_drift_strength",
+            )
+            drift_start = st.slider(
+                "Drift starts at (%)", 40, 90, 65, 5,
+                key="synthetic_drift_start",
+            )
+        random_state = st.number_input(
+            "Random seed", min_value=0, max_value=9999, value=42,
+            key="synthetic_random_state",
+        )
+        st.caption(
+            "These settings apply only to the synthetic experiment. "
+            "They do not affect CSV comparison or live stream monitoring."
+        )
 
     if st.button("Run drift experiment", type="primary"):
         with st.spinner("Generating data and evaluating model performance..."):
