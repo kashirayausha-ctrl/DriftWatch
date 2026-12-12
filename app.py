@@ -80,6 +80,19 @@ if "csv_analysis" in st.session_state:
     report = uploaded["report"]
     st.subheader("CSV analysis results")
     st.caption(uploaded["mode"])
+    missing_columns = ["Reference missing", "Current missing"]
+    if report[missing_columns].to_numpy().sum() > 0:
+        st.warning(
+            "Missing values were found. Drift metrics use finite numeric values only; "
+            "missing and non-finite values are excluded from the calculations."
+        )
+        missing_summary = report[
+            ["Feature", "Reference missing", "Current missing",
+             "Reference finite n", "Current finite n"]
+        ]
+        st.dataframe(missing_summary, use_container_width=True, hide_index=True)
+    else:
+        st.success("No missing values found in the analyzed numeric features.")
     metric1, metric2, metric3 = st.columns(3)
     metric1.metric("Reference rows", f"{len(reference_frame):,}")
     metric2.metric("Current rows", f"{len(current_frame):,}")
